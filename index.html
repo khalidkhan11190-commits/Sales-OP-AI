@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SalesOps AI - Deal Desk & RFP Assistant</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600&display=swap');
+        
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background-color: #f8fafc; 
+            margin: 0;
+            padding: 0;
+        }
+        .brand-font { 
+            font-family: 'Plus Jakarta Sans', sans-serif; 
+        }
+        
+        /* Custom Scrollbar for a polished look */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* PDF Canvas styling */
+        #pdf-container {
+            width: 100%;
+            height: 100%;
+            overflow: auto;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            background-color: #334155; /* Slate 700 for a crisp PDF background */
+            padding: 20px;
+        }
+        canvas {
+            background-color: white;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            max-width: 100%;
+            height: auto;
+        }
+        
+        .loading-spinner {
+            border: 3px solid rgba(0,0,0,0.1);
+            border-radius: 50%;
+            border-top: 3px solid #2563eb; /* Corporate Blue */
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="h-screen flex flex-col text-slate-800 overflow-hidden">
+
+    <header class="bg-white px-6 py-3 flex items-center justify-between border-b border-slate-200 shadow-sm shrink-0 z-10">
+        <div class="flex items-center space-x-2">
+            <span class="brand-font text-2xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
+                <i class="fa-solid fa-chart-line text-blue-600"></i>
+                <span class="text-blue-600">Sales</span>Ops<span class="text-slate-400 font-sans text-xl font-medium ml-0.5">AI</span>
+            </span>
+        </div>
+        
+        <div class="flex items-center space-x-3 bg-slate-50 p-2 rounded-md border border-slate-200">
+            <i class="fa-solid fa-key text-slate-400 text-sm"></i>
+            <input type="password" id="apiKeyInput" placeholder="Enter Gemini API Key..." class="text-sm bg-transparent outline-none w-48 placeholder-slate-400">
+            <button onclick="validateApiKey()" id="connectBtn" class="bg-blue-600 hover:bg-blue-700 text-white text-xs px-4 py-1.5 rounded transition font-medium">
+                Connect
+            </button>
+            <div id="statusLed" class="w-3 h-3 rounded-full bg-red-500 border border-slate-300 shadow-sm" title="Disconnected"></div>
+        </div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- LEFT SIDEBAR: Document Upload & List -->
+        <aside class="w-72 bg-slate-50 border-r border-slate-200 flex flex-col z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+            <div class="p-4 border-b border-slate-200 bg-white">
+                <h2 class="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-3">Deal Workspace</h2>
+                <input type="file" id="fileUpload" accept=".pdf" class="hidden" multiple onchange="handleFileSelect(event)">
+                <button onclick="document.getElementById('fileUpload').click()" class="w-full py-2.5 border border-blue-600 text-blue-600 bg-blue-50 hover:bg-blue-100 rounded text-sm font-medium transition flex items-center justify-center space-x-2 shadow-sm">
+                    <i class="fa-solid fa-file-contract"></i>
+                    <span>Upload RFPs & Contracts</span>
+                </button>
+                <p class="text-[10px] text-slate-400 mt-2 text-center">Supports multiple PDFs (MSA, SOW, etc.)</p>
+            </div>
+            <div id="documentList" class="flex-1 overflow-y-auto p-2 space-y-1">
+                <div class="text-xs text-slate-500 italic p-4 text-center">No documents uploaded yet.</div>
+            </div>
+        </aside>
+
+        <!-- CENTER: PDF Viewer -->
+        <section class="flex-1 flex flex-col relative bg-[#334155]">
+            <!-- PDF Toolbar -->
+            <div class="bg-slate-900 text-white px-4 py-2 flex justify-between items-center text-sm shadow-md z-10 border-b border-slate-700">
+                <div id="pdfTitle" class="truncate max-w-md font-medium text-slate-200">No document selected</div>
+                <div class="flex items-center space-x-4">
+                    <button onclick="changePage(-1)" class="hover:text-blue-400 disabled:opacity-50 transition"><i class="fa-solid fa-chevron-left"></i></button>
+                    <span id="pageIndicator" class="text-xs text-slate-300">Page 0 / 0</span>
+                    <button onclick="changePage(1)" class="hover:text-blue-400 disabled:opacity-50 transition"><i class="fa-solid fa-chevron-right"></i></button>
+                    <button onclick="zoomPdf(0.2)" class="ml-4 hover:text-white text-slate-300"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+                    <button onclick="zoomPdf(-0.2)" class="hover:text-white text-slate-300"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+                    
+                    <div class="w-px h-4 bg-slate-600 mx-3"></div>
+                    <button onclick="generateDealBriefing()" class="hover:text-blue-400 text-slate-300 flex items-center space-x-2 transition" title="Generate Deal Briefing">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span class="text-xs uppercase font-semibold tracking-wider hidden md:inline">Generate Briefing</span>
+                    </button>
+                </div>
+            </div>
+            
+            <!-- Canvas Container -->
+            <div id="pdf-container" class="relative">
+                <canvas id="pdfCanvas" class="hidden"></canvas>
+                <div id="pdfPlaceholder" class="h-full flex flex-col items-center justify-center text-slate-400">
+                    <i class="fa-solid fa-file-signature text-6xl mb-4 opacity-50 text-blue-300"></i>
+                    <p>Select a contract or RFP to view</p>
+                </div>
+                
+                <!-- Deal Briefing Presentation View -->
+                <div id="presentationView" class="hidden absolute inset-0 bg-white flex flex-col items-center justify-center p-8 z-20 overflow-y-auto">
+                    <button onclick="closePresentation()" class="absolute top-6 right-6 text-slate-400 hover:text-blue-600 text-2xl transition shadow-sm rounded-full w-10 h-10 flex items-center justify-center bg-slate-50 border border-slate-100"><i class="fa-solid fa-xmark"></i></button>
+                    
+                    <div id="slideContent" class="w-full max-w-4xl flex-1 flex flex-col justify-center items-start text-left py-12">
+                        <!-- Slide content populated dynamically -->
+                    </div>
+                    
+                    <div class="sticky bottom-0 bg-white w-full py-4 flex justify-center items-center space-x-8 text-slate-500 border-t border-slate-100 mt-auto shrink-0">
+                        <button onclick="changeSlide(-1)" class="hover:text-blue-600 hover:bg-blue-50 rounded-full transition p-3"><i class="fa-solid fa-arrow-left text-xl"></i></button>
+                        <span id="slideIndicator" class="text-xs font-semibold tracking-widest uppercase text-slate-400">Slide 0 / 0</span>
+                        <button onclick="changeSlide(1)" class="hover:text-blue-600 hover:bg-blue-50 rounded-full transition p-3"><i class="fa-solid fa-arrow-right text-xl"></i></button>
+                    </div>
+                </div>
+                
+                <div id="presentationLoading" class="hidden absolute inset-0 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center z-30 text-white">
+                    <div class="loading-spinner mb-6" style="border-top-color: white; width: 40px; height: 40px; border-width: 4px;"></div>
+                    <p class="text-lg font-semibold brand-font tracking-wide">Synthesizing Deal Briefing...</p>
+                    <p class="text-xs text-slate-400 mt-2">Extracting terms, SLAs, and commercial obligations</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- RIGHT SIDEBAR: Chatbot -->
+        <aside class="w-96 bg-white border-l border-slate-200 flex flex-col z-10 shadow-[-2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+            <div class="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+                <h2 class="text-sm font-semibold text-slate-700 uppercase tracking-wider flex items-center space-x-2">
+                    <i class="fa-solid fa-user-tie text-blue-600"></i>
+                    <span>Deal Desk Assistant</span>
+                </h2>
+                <span class="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-mono font-medium border border-blue-200">gemini-2.5-flash</span>
+            </div>
+            
+            <div id="chatHistory" class="flex-1 overflow-y-auto p-4 space-y-4 text-sm">
+                <div class="bg-blue-50 border border-blue-100 text-blue-900 p-3 rounded-lg shadow-sm">
+                    👋 <b>Welcome to the Deal Desk!</b> Connect your API key, upload RFPs or contracts on the left, and ask me to analyze terms, check compliance, or summarize pricing structures.
+                </div>
+            </div>
+            
+            <div class="p-4 border-t border-slate-200 bg-slate-50">
+                <div class="relative">
+                    <textarea id="chatInput" rows="3" class="w-full border border-slate-300 rounded-lg p-3 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 resize-none shadow-inner bg-white" placeholder="e.g., What are the standard payment terms? Or what is the liability cap in this MSA?"></textarea>
+                    <button id="sendBtn" onclick="submitMessage()" class="absolute bottom-3 right-3 text-blue-600 hover:text-blue-800 transition p-1 bg-blue-50 hover:bg-blue-100 rounded-full shadow-sm border border-blue-200 h-8 w-8 flex items-center justify-center">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        // Set up PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        
+        // Application State
+        let documents = []; // Stores objects: {id, name, pdfDoc, extractedText, presentationSlides}
+        let activeDocId = null;
+        let pdfScale = 1.2;
+        let currentPageNum = 1;
+        let isProcessing = false;
+        
+        let currentSlideNum = 0;
+
+        // Ensure we are using the requested model
+        const MODEL_NAME = "gemini-2.5-flash"; 
+
+        async function validateApiKey() {
+            const keyInput = document.getElementById('apiKeyInput');
+            const apiKey = keyInput.value.trim();
+            const statusLed = document.getElementById('statusLed');
+            const connectBtn = document.getElementById('connectBtn');
+            
+            if (!apiKey) {
+                appendChat("System", "Error: Please enter an API key before connecting.", "error");
+                return;
+            }
+
+            statusLed.className = 'w-3 h-3 rounded-full bg-yellow-400 border border-slate-300 shadow-sm animate-pulse';
+            connectBtn.innerText = "Checking...";
+            connectBtn.disabled = true;
+
+            const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
+
+            try {
+                const response = await fetch(testUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        contents: [{ parts: [{ text: "Respond with the word 'Connected'" }] }] 
+                    })
+                });
+
+                if (!response.ok) {
+                    let errorMessage = `HTTP Error ${response.status}: ${response.statusText}`;
+                    try {
+                        const errorData = await response.json();
+                        if (errorData.error && errorData.error.message) {
+                            errorMessage = errorData.error.message;
+                        }
+                    } catch (parseErr) { }
+                    throw new Error(errorMessage);
+                }
+
+                statusLed.className = 'w-3 h-3 rounded-full bg-emerald-500 border border-emerald-300 shadow-sm';
+                statusLed.title = "Connected to Gemini";
+                keyInput.type = "password"; 
+                connectBtn.innerText = "Connected";
+                connectBtn.className = "bg-emerald-600 text-white text-xs px-4 py-1.5 rounded transition font-medium";
+                appendChat("System", `Successfully connected to <b>${MODEL_NAME}</b>! Ready for analysis.`, "success");
+                
+                sessionStorage.setItem('gemini_api_key', apiKey);
+
+            } catch (e) {
+                statusLed.className = 'w-3 h-3 rounded-full bg-red-500 border border-red-300 shadow-sm';
+                connectBtn.innerText = "Connect";
+                appendChat("System", `<b>API Connection Failed:</b><br>${e.message}<br><br><i>Please verify your key is correct.</i>`, "error");
+            } finally {
+                connectBtn.disabled = false;
+            }
+        }
+
+        async function handleFileSelect(event) {
+            const files = event.target.files;
+            if (!files || files.length === 0) return;
+
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                const docId = Date.now() + i;
+                
+                const tempDocObj = { id: docId, name: file.name, text: "Extracting text...", pdfDoc: null };
+                documents.push(tempDocObj);
+                renderDocList();
+                
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    const pdfData = new Uint8Array(e.target.result);
+                    try {
+                        const pdfDoc = await pdfjsLib.getDocument({ data: pdfData }).promise;
+                        
+                        let fullText = "";
+                        appendChat("System", `Scanning contract: ${file.name}...`, "info");
+                        
+                        // Extract more pages for contracts as they can be long
+                        const pagesToExtract = Math.min(pdfDoc.numPages, 30); 
+                        for (let p = 1; p <= pagesToExtract; p++) {
+                            const page = await pdfDoc.getPage(p);
+                            const textContent = await page.getTextContent();
+                            const pageStrings = textContent.items.map(item => item.str);
+                            fullText += pageStrings.join(" ") + "\n";
+                        }
+                        
+                        const realDocObj = documents.find(d => d.id === docId);
+                        if (realDocObj) {
+                            realDocObj.pdfDoc = pdfDoc;
+                            realDocObj.text = fullText;
+                        }
+                        
+                        appendChat("System", `Successfully loaded <b>${file.name}</b> into context.`, "success");
+                        
+                        if (documents.length === 1 || activeDocId === null) {
+                            selectDocument(docId);
+                        }
+                        renderDocList();
+
+                    } catch (error) {
+                        appendChat("System", `Error reading ${file.name}: ${error.message}`, "error");
+                        documents = documents.filter(d => d.id !== docId);
+                        renderDocList();
+                    }
+                };
+                reader.readAsArrayBuffer(file);
+            }
+            event.target.value = '';
+        }
+
+        async function selectDocument(id) {
+            activeDocId = id;
+            currentPageNum = 1;
+            renderDocList();
+            
+            const presView = document.getElementById('presentationView');
+            if(presView && !presView.classList.contains('hidden')) {
+                closePresentation();
+            }
+            
+            const doc = documents.find(d => d.id === id);
+            if (doc && doc.pdfDoc) {
+                document.getElementById('pdfTitle').innerText = doc.name;
+                document.getElementById('pdfPlaceholder').classList.add('hidden');
+                document.getElementById('pdfCanvas').classList.remove('hidden');
+                renderPage(currentPageNum);
+            }
+        }
+
+        async function renderPage(num) {
+            const doc = documents.find(d => d.id === activeDocId);
+            if (!doc || !doc.pdfDoc) return;
+
+            const pdf = doc.pdfDoc;
+            document.getElementById('pageIndicator').innerText = `Page ${num} / ${pdf.numPages}`;
+
+            try {
+                const page = await pdf.getPage(num);
+                const canvas = document.getElementById('pdfCanvas');
+                const ctx = canvas.getContext('2d');
+                
+                const containerWidth = document.getElementById('pdf-container').clientWidth - 40; 
+                const unscaledViewport = page.getViewport({ scale: 1.0 });
+                const baseScale = containerWidth / unscaledViewport.width;
+                
+                const viewport = page.getViewport({ scale: baseScale * pdfScale });
+
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = { canvasContext: ctx, viewport: viewport };
+                await page.render(renderContext).promise;
+            } catch (err) {
+                console.error("PDF Render Error:", err);
+            }
+        }
+
+        function changePage(offset) {
+            const doc = documents.find(d => d.id === activeDocId);
+            if (!doc || !doc.pdfDoc) return;
+            
+            const newPage = currentPageNum + offset;
+            if (newPage >= 1 && newPage <= doc.pdfDoc.numPages) {
+                currentPageNum = newPage;
+                renderPage(currentPageNum);
+            }
+        }
+
+        function zoomPdf(delta) {
+            pdfScale += delta;
+            if (pdfScale < 0.5) pdfScale = 0.5;
+            if (pdfScale > 3.0) pdfScale = 3.0;
+            renderPage(currentPageNum);
+        }
+
+        async function generateDealBriefing() {
+            if (!activeDocId) {
+                appendChat("System", "Please select a contract or RFP first.", "info");
+                return;
+            }
+
+            const apiKey = sessionStorage.getItem('gemini_api_key');
+            if (!apiKey) {
+                appendChat("System", "Please connect your API key first.", "error");
+                return;
+            }
+
+            const doc = documents.find(d => d.id === activeDocId);
+            if (!doc || !doc.text) return;
+
+            if (doc.presentationSlides && doc.presentationSlides.length > 0) {
+                currentSlideNum = 0;
+                showSlide();
+                return;
+            }
+
+            document.getElementById('presentationLoading').classList.remove('hidden');
+            appendChat("System", `Synthesizing Deal Briefing for <b>${doc.name}</b>...`, "info");
+
+            const promptText = `
+                You are an expert Deal Desk Analyst and Sales Engineer. 
+                Analyze the following contract/RFP and create a highly structured "Deal Briefing" presentation.
+                
+                Constraints:
+                - Create exactly 5 slides.
+                - Slide 1: "Deal Overview & Scope"
+                - Slide 2: "Commercial Terms & Pricing" (pull out any monetary values, payment terms)
+                - Slide 3: "SLA & Performance Obligations"
+                - Slide 4: "Key Legal Risks & Liabilities" (caps, indemnification, auto-renewals)
+                - Slide 5: "Next Steps for Sales/Legal"
+                - Keep bullet points extremely concise (max 3-4 bullets per slide).
+                - Use plain text (no markdown formatting inside the JSON strings).
+                - You MUST output ONLY valid JSON format. No markdown blocks like \`\`\`json.
+                
+                JSON Schema:
+                [
+                    {
+                        "title": "String",
+                        "bullets": ["String", "String"]
+                    }
+                ]
+
+                DOCUMENT TEXT:
+                ${doc.text.substring(0, 25000)}
+            `;
+
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
+
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: promptText }] }],
+                        generationConfig: { temperature: 0.1 } 
+                    })
+                });
+
+                if (!response.ok) throw new Error(`HTTP Error ${response.status}`);
+
+                const data = await response.json();
+                let rawText = data.candidates[0].content.parts[0].text;
+                
+                rawText = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
+                
+                doc.presentationSlides = JSON.parse(rawText);
+                currentSlideNum = 0;
+                
+                appendChat("System", "Deal Briefing generated successfully!", "success");
+                showSlide();
+
+            } catch (error) {
+                appendChat("System", `<b>Briefing Error:</b><br>${error.message}<br>Could not extract structured data. Try again.`, "error");
+                document.getElementById('presentationLoading').classList.add('hidden');
+            }
+        }
+
+        function showSlide() {
+            const doc = documents.find(d => d.id === activeDocId);
+            if(!doc || !doc.presentationSlides) return;
+
+            document.getElementById('presentationLoading').classList.add('hidden');
+            document.getElementById('pdfCanvas').classList.add('hidden');
+            document.getElementById('pdfPlaceholder').classList.add('hidden');
+            document.getElementById('presentationView').classList.remove('hidden');
+
+            const slide = doc.presentationSlides[currentSlideNum];
+            const contentDiv = document.getElementById('slideContent');
+            
+            let bulletsHtml = slide.bullets.map(b => 
+                `<li class="flex items-start text-slate-700 text-lg md:text-xl leading-relaxed mb-6 bg-slate-50 p-4 rounded-lg border border-slate-100 shadow-sm">
+                    <span class="text-blue-600 mr-4 mt-1.5"><i class="fa-solid fa-check-circle"></i></span>
+                    <span>${b}</span>
+                </li>`
+            ).join('');
+            
+            contentDiv.innerHTML = `
+                <div class="w-full flex items-center gap-3 mb-10 border-b-2 border-blue-600/20 pb-6">
+                    <div class="bg-blue-100 text-blue-600 p-3 rounded-lg"><i class="fa-solid fa-briefcase text-2xl"></i></div>
+                    <h1 class="text-4xl md:text-5xl font-extrabold text-slate-900 brand-font leading-tight">${slide.title}</h1>
+                </div>
+                <ul class="w-full">
+                    ${bulletsHtml}
+                </ul>
+            `;
+            
+            document.getElementById('slideIndicator').innerText = `Slide ${currentSlideNum + 1} / ${doc.presentationSlides.length}`;
+        }
+
+        function changeSlide(offset) {
+            const doc = documents.find(d => d.id === activeDocId);
+            if(!doc || !doc.presentationSlides) return;
+
+            const newNum = currentSlideNum + offset;
+            if (newNum >= 0 && newNum < doc.presentationSlides.length) {
+                currentSlideNum = newNum;
+                showSlide();
+            }
+        }
+
+        function closePresentation() {
+            document.getElementById('presentationView').classList.add('hidden');
+            if (activeDocId) {
+                document.getElementById('pdfCanvas').classList.remove('hidden');
+            } else {
+                document.getElementById('pdfPlaceholder').classList.remove('hidden');
+            }
+        }
+
+        function renderDocList() {
+            const list = document.getElementById('documentList');
+            if (documents.length === 0) {
+                list.innerHTML = `<div class="text-xs text-slate-500 italic p-4 text-center">No documents uploaded yet.</div>`;
+                return;
+            }
+            
+            list.innerHTML = documents.map(d => {
+                const isActive = d.id === activeDocId;
+                return `
+                <div class="p-3 mb-1 border rounded-lg text-sm truncate cursor-pointer transition flex items-center space-x-3 shadow-sm
+                    ${isActive ? 'bg-blue-50 border-blue-300 font-medium text-blue-700' : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'}" 
+                    onclick="selectDocument(${d.id})">
+                    <div class="${isActive ? 'text-blue-600 bg-blue-100' : 'text-slate-400 bg-slate-100'} p-1.5 rounded-md">
+                        <i class="fa-solid ${isActive ? 'fa-file-signature' : 'fa-file-contract'}"></i>
+                    </div>
+                    <span class="truncate flex-1" title="${d.name}">${d.name}</span>
+                </div>
+            `}).join('');
+        }
+
+        function appendChat(sender, htmlContent, type = "normal") {
+            const chat = document.getElementById('chatHistory');
+            
+            let bgClass, borderClass, icon, senderName;
+            
+            if (sender === "You") {
+                bgClass = "bg-white"; borderClass = "border-slate-200 shadow-sm"; icon = `<div class="w-7 h-7 rounded-full bg-slate-200 text-slate-600 flex justify-center items-center text-xs"><i class="fa-solid fa-user"></i></div>`; senderName = "You";
+            } else if (sender === "System") {
+                bgClass = type === "error" ? "bg-red-50" : (type === "success" ? "bg-emerald-50" : "bg-slate-100");
+                borderClass = type === "error" ? "border-red-200" : (type === "success" ? "border-emerald-200" : "border-slate-200");
+                icon = `<i class="fa-solid fa-terminal text-slate-400"></i>`;
+                senderName = "System";
+            } else { 
+                bgClass = "bg-blue-50/50"; borderClass = "border-blue-200 shadow-sm"; 
+                icon = `<div class="w-7 h-7 rounded-full bg-blue-600 text-white flex justify-center items-center text-xs"><i class="fa-solid fa-user-tie"></i></div>`; 
+                senderName = "SalesOps AI";
+            }
+
+            chat.innerHTML += `
+                <div class="${bgClass} border ${borderClass} p-3.5 rounded-xl flex space-x-3 items-start">
+                    <div class="shrink-0 mt-0.5">${icon}</div>
+                    <div class="flex-1 overflow-hidden">
+                        <div class="font-bold text-[11px] text-slate-400 mb-1.5 uppercase tracking-wider">${senderName}</div>
+                        <div class="text-slate-800 leading-relaxed overflow-wrap-break-word text-[13px]">${htmlContent}</div>
+                    </div>
+                </div>
+            `;
+            chat.scrollTop = chat.scrollHeight;
+        }
+
+        async function submitMessage() {
+            if (isProcessing) return;
+            
+            const inputEl = document.getElementById('chatInput');
+            const userQuery = inputEl.value.trim();
+            if (!userQuery) return;
+
+            const apiKey = sessionStorage.getItem('gemini_api_key');
+            if (!apiKey) {
+                appendChat("System", "Please connect your API key first.", "error");
+                return;
+            }
+
+            appendChat("You", userQuery);
+            inputEl.value = '';
+            
+            let promptText = "";
+
+            if (documents.length > 0) {
+                let contextStr = "Here are the text extracts from the uploaded Deal Documents (Contracts, MSAs, RFPs):\n\n";
+                documents.forEach(doc => {
+                    const docSnippet = doc.text.substring(0, 15000); 
+                    contextStr += `--- START OF DOCUMENT: ${doc.name} ---\n${docSnippet}\n--- END OF DOCUMENT ---\n\n`;
+                });
+
+                promptText = `
+                    You are an expert Sales Operations, Deal Desk, and Legal assistant named "SalesOps AI".
+                    You have been provided with text from one or more contracts/RFPs.
+                    Answer the user's question accurately. Focus on extracting specific clauses, pricing, liabilities, and SLA obligations.
+                    If the answer spans multiple documents, clearly indicate which document contains the information.
+                    Format your response using clear paragraphs, bullet points, and use HTML tags like <b>, <i>, <ul>, <li> for readability.
+                    
+                    CONTEXT:
+                    ${contextStr}
+                    
+                    USER QUESTION:
+                    ${userQuery}
+                `;
+            } else {
+                promptText = `
+                    You are an expert Sales Operations, Deal Desk, and Legal assistant named "SalesOps AI".
+                    Answer the user's question accurately using your general knowledge about sales processes, contract negotiations, and deal structuring.
+                    Format your response using clear paragraphs and use HTML tags like <b>, <i>, <ul>, <li>.
+                    
+                    USER QUESTION:
+                    ${userQuery}
+                `;
+            }
+
+            isProcessing = true;
+            const btn = document.getElementById('sendBtn');
+            btn.innerHTML = `<div class="loading-spinner"></div>`;
+            
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
+
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: promptText }] }]
+                    })
+                });
+                
+                if (!response.ok) {
+                    let errorMessage = `HTTP Error ${response.status}: ${response.statusText}`;
+                    try {
+                        const errorData = await response.json();
+                        if (errorData.error && errorData.error.message) {
+                            errorMessage = errorData.error.message;
+                        }
+                    } catch (e) { } 
+                    throw new Error(errorMessage);
+                }
+                
+                const data = await response.json();
+                
+                if (data.candidates && data.candidates[0].content.parts[0].text) {
+                    let responseText = data.candidates[0].content.parts[0].text;
+                    // Format cleanup for HTML rendering
+                    responseText = responseText.replace(/\n\n/g, '<br><br>').replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
+                    appendChat("SalesOps AI", responseText);
+                } else {
+                    throw new Error("Received an empty response from the model.");
+                }
+
+            } catch (error) {
+                appendChat("System", `<b>Generation Error:</b><br>${error.message}`, "error");
+            } finally {
+                isProcessing = false;
+                btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i>`;
+            }
+        }
+
+        document.getElementById('chatInput').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submitMessage();
+            }
+        });
+        
+        // Initial render
+        renderDocList();
+
+    </script>
+</body>
+</html>
